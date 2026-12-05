@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Which cameractrls preset (Preset 1-4) the Razer Kiyo Pro Ultra is set to right now.
+
+cameractrls cannot highlight the active preset, so this compares the live controls
+(`cameractrls.py -l`) with the saved [preset_N] sections.
+
+  active_profile.py           -> "profil 1" / "zmienione względem profilu 1: ..." / "brak kamery"
+  active_profile.py --json    -> {"camera": true, "profile": 1, "nearest": 1, "diff": {...}}
+"""
+from __future__ import annotations
+
+import configparser
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+DEVICE_ID = "usb-Razer_Inc_Razer_Kiyo_Pro_Ultra-video-index0"
+DEVICE = Path("/dev/v4l/by-id") / DEVICE_ID
+PRESETS = Path.home() / ".var/app/hu.irl.cameractrls/config/hu.irl.cameractrls" / f"{DEVICE_ID}.ini"
+LIST_CMD = ["flatpak", "run", "--command=cameractrls.py", "hu.irl.cameractrls", "-d", str(DEVICE), "-l"]
+_CONTROL = re.compile(r"^ (\w+) = (.+?)(?:\t|$)")
+
+
+def parse_controls(listing: str) -> dict[str, str]:
+    """`cameractrls.py -l` output -> {control: value}; buttons and info lines are skipped."""
+    controls = {}
+    for line in listing.splitlines():
+        m = _CONTROL.match(line)
+        if m:
+            controls[m.group(1)] = m.group(2)
+    return controls
+
+
+def parse_presets(ini: str) -> dict[int, dict[str, str]]:
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read_string(ini)
+    presets = {}
+    for section in parser.sections():
+        m = re.fullmatch(r"preset_(\d+)", section)
+        if m:
+            presets[int(m.group(1))] = dict(parser[section])
+    return presets
+
+
+def diff(current: dict[str, str], preset: dict[str, str]) -> dict[str, tuple[str, str]]:
+    """Controls whose live value differs from the preset: {name: (now, in_preset)}; missing = '?'."""
+    return {k: (current.get(k, "?"), v) for k, v in preset.items() if current.get(k) != v}
+
+
+def match(current: dict[str, str], presets: dict[int, dict[str, str]]) -> dict:
+    if not presets:
+        return {"profile": None, "nearest": None, "diff": {}}
+    if not current:  # unreadable listing must never look like an exact match
+        return {"profile": None, "nearest": None, "diff": {}, "error": "brak odczytu kontrolek"}
+    diffs = {n: diff(current, p) for n, p in sorted(presets.items())}
+    exact = [n for n, d in diffs.items() if not d]
+    if exact:
+        return {"profile": exact[0], "nearest": exact[0], "diff": {}}
+    nearest = min(diffs, key=lambda n: len(diffs[n]))
+    return {"profile": None, "nearest": nearest, "diff": diffs[nearest]}
+
+
+def status() -> dict:
+    if not DEVICE.exists():
+        return {"camera": False, "profile": None, "nearest": None, "diff": {}}
+    try:
+        r = subprocess.run(LIST_CMD, capture_output=True, text=True, timeout=10, check=True)
+        ini = PRESETS.read_text(encoding="utf-8") if PRESETS.exists() else ""
+        presets = parse_presets(ini)
+    except (OSError, subprocess.SubprocessError, configparser.Error, UnicodeDecodeError) as e:
+        return {"camera": True, "profile": None, "nearest": None, "diff": {}, "error": str(e)[:200]}
+    return {"camera": True, **match(parse_controls(r.stdout), presets)}
+
+
+def describe(s: dict) -> str:
+    if not s["camera"]:
+        return "brak kamery"
+    if s.get("error"):
+        return "nie mogę odczytać ustawień kamery"
+    if s["profile"] is not None:
+        return f"profil {s['profile']}"
+    if s["nearest"] is None:
+        return "brak zapisanych profili"
+    changes = ", ".join(f"{k} {now} (w profilu {saved})" for k, (now, saved) in s["diff"].items())
+    return f"zmienione względem profilu {s['nearest']}: {changes}"
+
+
+def main(argv: list[str]) -> int:
+    s = status()
+    print(json.dumps(s, ensure_ascii=False) if "--json" in argv else describe(s))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

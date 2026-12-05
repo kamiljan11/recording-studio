@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="pl" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teleprompter głosowy</title>
+<style>
+  :root { --bg: #000; --fg: #f2f2f2; --done: #5c5c5c; --cur: #ffd54a; --ui: #1b1b1b; --ui-fg: #ccc; --font: 64px; --anchor: 30%; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: "Inter", "Noto Sans", sans-serif; overflow: hidden; }
+  #stage { position: absolute; inset: 0; overflow: hidden; }
+  #stage.mirror-h { transform: scaleX(-1); }
+  #stage.mirror-v { transform: scaleY(-1); }
+  #stage.mirror-h.mirror-v { transform: scale(-1, -1); }
+  #scroller { position: absolute; inset: 0; overflow-y: auto; scrollbar-width: none; outline: none; }
+  #scroller::-webkit-scrollbar { display: none; }
+  #text { position: relative; margin: 0 6%; font-size: var(--font); line-height: 1.35; font-weight: 600; padding-top: 30vh; padding-bottom: 80vh; }  /* 30vh = --anchor (a % padding would follow the width) */
+  #text span { transition: color 0.2s; }
+  #text span.done { color: var(--done); }
+  #text span.cur { color: var(--cur); }
+  #text span.gap { display: block; height: 0.6em; }
+  #marker { position: absolute; left: 0; width: 2.5%; top: var(--anchor); height: calc(var(--font) * 1.35); border-left: 8px solid var(--cur); opacity: 0.8; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 14px; align-items: center; padding: 6px 14px; background: var(--ui); color: var(--ui-fg); font-size: 14px; opacity: 0.85; z-index: 5; }
+  #bar .dot { width: 12px; height: 12px; border-radius: 50%; background: #777; display: inline-block; }
+  #bar .dot.on { background: #3ddc84; } #bar .dot.err { background: #ff5252; }
+  #bar.hidden { display: none; }
+  #heard { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: 0.7; }
+  #editor { position: fixed; inset: 0; display: none; flex-direction: column; gap: 10px; padding: 16px; background: #111; z-index: 10; }
+  #editor.open { display: flex; }
+  #editor textarea { flex: 1; width: 100%; font-size: 20px; line-height: 1.5; background: #000; color: #eee; border: 1px solid #333; padding: 12px; resize: none; }
+  #editor .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: #aaa; font-size: 14px; }
+  button { font-size: 16px; padding: 8px 18px; border: 0; border-radius: 6px; background: #ffd54a; color: #000; cursor: pointer; font-weight: 600; }
+  button.ghost { background: #333; color: #eee; }
+  #rec { background: #c62828; color: #fff; padding: 4px 12px; font-size: 14px; white-space: nowrap; flex-shrink: 0; }
+  #rec.on { background: #fff; color: #c62828; }
+  #rec:disabled { opacity: 0.5; cursor: default; }
+  #read { background: #1565c0; color: #fff; padding: 4px 12px; font-size: 14px; white-space: nowrap; flex-shrink: 0; }
+  #read.on { background: #fff; color: #1565c0; }
+  #listen { background: #2e7d32; color: #fff; padding: 4px 12px; font-size: 14px; white-space: nowrap; flex-shrink: 0; }
+  #home { background: #455a64; color: #fff; padding: 4px 12px; font-size: 14px; white-space: nowrap; flex-shrink: 0; }
+  #speed { background: #222; color: #fff; border: 1px solid #555; border-radius: 4px; padding: 3px; font-size: 14px; flex-shrink: 0; }
+  #listen.on { background: #fff; color: #2e7d32; }
+  #seek { flex: 1 1 200px; min-width: 120px; max-width: 520px; accent-color: #ffd54f; cursor: pointer; }
+  #recbadge { position: fixed; top: 10px; right: 14px; z-index: 6; display: none; background: #c62828; color: #fff; font: 600 16px sans-serif; padding: 4px 10px; border-radius: 6px; }
+  #recbadge.on { display: block; animation: blink 1.6s infinite; }
+  @keyframes blink { 50% { opacity: 0.55; } }
+  #cam { padding: 2px 8px; border-radius: 4px; background: #333; white-space: nowrap; }
+  #cam.on { background: #2e7d32; color: #fff; }
+  #cam.changed { background: #ef6c00; color: #fff; }
+  #script { padding: 2px 8px; border-radius: 4px; background: #333; color: #fff; white-space: nowrap; flex-shrink: 0; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; }
+  #status, #progress { white-space: nowrap; }
+  #keys { min-width: 0; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #editor input { font-size: 16px; padding: 6px 10px; background: #000; color: #eee; border: 1px solid #333; min-width: 28ch; }
+  #script { cursor: pointer; }
+  #picker { position: fixed; inset: 0; display: none; flex-direction: column; gap: 10px; padding: 16px; background: #111; z-index: 10; color: #aaa; font-size: 14px; }
+  #picker.open { display: flex; }
+  #plist { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  #plist .item { display: flex; gap: 16px; align-items: baseline; padding: 10px 14px; border-radius: 6px; background: #1b1b1b; cursor: pointer; }
+  #plist .item .n { flex: 1; color: #fff; font-size: 22px; font-weight: 600; overflow-wrap: anywhere; }
+  #plist .item.sel { outline: 3px solid #ffd54a; }
+  #plist .item.cur .n::after { content: "  (wczytany)"; color: #ffd54a; font-size: 14px; font-weight: 400; }
+  kbd { background: #333; border-radius: 3px; padding: 1px 6px; color: #eee; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="scroller" tabindex="-1"><div id="text"></div></div><div id="marker"></div></div>
+<div id="recbadge">● REC 0:00</div>
+<div id="bar">
+  <button id="rec" title="Nagrywanie (klawisz R)">● Nagrywaj</button>
+  <button id="home" title="Na sam początek tekstu (Home)">⏮ Początek</button>
+  <button id="listen" title="Słuchanie mikrofonu: start / pauza (Spacja)">▶ Start</button>
+  <select id="speed" title="Szybkość czytania głosem"><option value="1">1×</option><option value="1.2">1,2×</option><option value="1.35">1,35×</option><option value="1.5">1,5×</option><option value="1.7">1,7×</option></select>
+  <button id="read" title="Komputer czyta tekst na głos od żółtego znacznika (klawisz T)">🔊 Czytaj</button>
+  <span id="script" title="Wczytany skrypt (klik albo L = wybierz inny, E = podgląd i zmiana)">skrypt: …</span>
+  <span id="cam" title="Aktywny profil kamery (Preset z cameractrls)">kamera: …</span>
+  <span class="dot" id="dot"></span><span id="status">łączenie…</span>
+  <input type="range" id="seek" min="0" max="0" value="0" title="Przewijanie: przeciągnij, żeby przejść w inne miejsce tekstu">
+  <span id="progress"></span>
+  <span id="heard"></span>
+  <span id="keys"><kbd>Spacja</kbd>/▶ start/pauza, suwak = przewijanie <kbd>←→</kbd> słowo <kbd>↑↓</kbd>/touchpad przewijanie <kbd>M</kbd>/<kbd>V</kbd> lustro <kbd>+</kbd>/<kbd>-</kbd> czcionka <kbd>F</kbd> pełny ekran <kbd>L</kbd> lista skryptów <kbd>E</kbd> tekst <kbd>H</kbd> pasek <kbd>T</kbd> czytaj głosem <kbd>R</kbd> nagrywaj <kbd>P</kbd> podgląd</span>
+</div>
+<div id="editor">
+  <div class="row"><strong style="color:#fff;font-size:18px">Tekst do czytania</strong> Wklej skrypt. Puste linie = akapity.</div>
+  <div class="row">Nazwa: <input id="sname" spellcheck="false" placeholder="np. ai-95-procent-v18"> (widać ją potem na dolnym pasku)</div>
+  <textarea id="src" spellcheck="false"></textarea>
+  <div class="row">
+    <button id="save">Zapisz i od początku</button>
+    <button class="ghost" id="cancel">Anuluj</button>
+    <span>Potem: przeciągnij okno na ekran Promptera, naciśnij <kbd>F</kbd>, a potem <kbd>Spacja</kbd>, żeby słuchał.</span>
+  </div>
+</div>
+<div id="picker">
+  <div class="row"><strong style="color:#fff;font-size:18px">Wybierz skrypt</strong> <kbd>↑↓</kbd> wybór, <kbd>Enter</kbd> wczytaj (od początku), <kbd>Esc</kbd> zamknij. Pliki: <code>~/laptop-setup/voice-prompter/scripts/</code></div>
+  <div id="plist"></div>
+  <div class="row"><button class="ghost" id="pclose">Zamknij</button></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const text = $("text"), stage = $("stage"), scroller = $("scroller");
+let spans = [], pos = 0, lastLineTop = null, currentScript = "", scriptName = "";
+
+const prefs = (() => {
+  const d = { mirrorH: false, mirrorV: false, font: 64, bar: true };
+  try { return Object.assign(d, JSON.parse(localStorage.getItem("vp-prefs-v2") || "{}")); } catch { return d; }
+})();
+function savePrefs() { try { localStorage.setItem("vp-prefs-v2", JSON.stringify(prefs)); } catch { /* private mode: prefs not kept */ } }
+function applyPrefs() {  // font/mirror/bar changed: re-anchor the reading line at once
+  stage.classList.toggle("mirror-h", prefs.mirrorH);
+  stage.classList.toggle("mirror-v", prefs.mirrorV);
+  document.documentElement.style.setProperty("--font", prefs.font + "px");
+  $("bar").classList.toggle("hidden", !prefs.bar);
+  lastLineTop = null; scrollToPos(true);
+}
+
+function render(tokens) {
+  text.textContent = "";
+  spans = tokens.map((t, i) => {
+    if (t.newline) text.appendChild(document.createElement("br"));
+    if (t.paragraph) { const gap = document.createElement("span"); gap.className = "gap"; text.appendChild(gap); }
+    const s = document.createElement("span");
+    s.textContent = t.text;
+    s.dataset.i = i;
+    text.appendChild(s);
+    text.appendChild(document.createTextNode(" "));
+    return s;
+  });
+  lastLineTop = null; handUntil = 0; handMoved = false;  // new script: start at its reading position
+}
+
+function paint(newPos) {
+  const from = Math.min(pos, newPos), to = Math.max(pos, newPos);
+  for (let i = Math.max(from - 1, 0); i <= Math.min(to + 1, spans.length - 1); i++) {
+    spans[i].classList.toggle("done", i < newPos);
+    spans[i].classList.toggle("cur", i === newPos);
+  }
+  pos = newPos;
+  scrollToPos();
+}
+
+// Voice/keys move the reading position -> the view follows it (smooth). Hand scrolling (touchpad, wheel, arrows,
+// PgUp/PgDn: native, as in any web page) moves the view -> when it stops, the line under the marker becomes the
+// reading position, so listening goes on from there.
+const anchorY = () => stage.clientHeight * 0.30;
+let handUntil = 0, handMoved = false, settleTimer = null;
+const touchedByHand = () => { handUntil = Date.now() + 1000; handMoved = true; };
+function scrollToPos(force) {
+  const s = spans[Math.min(pos, spans.length - 1)];
+  if (!s) return;
+  const top = s.offsetTop;
+  if (top === lastLineTop && !force) return;   // same line: do not move, keeps the text steady while reading
+  if (Date.now() < handUntil && !force) return;  // the reader is scrolling: do not pull the view back mid-gesture
+  lastLineTop = top;
+  scroller.scrollTo({ top: top - anchorY(), behavior: force ? "instant" : "smooth" });
+}
+function lineAtMarker() {  // first word of the line under the marker
+  const y = scroller.scrollTop + anchorY() + 4;
+  let first = 0;
+  for (let i = 0; i < spans.length; i++) {
+    if (spans[i].offsetTop > y) break;
+    if (i === 0 || spans[i].offsetTop !== spans[i - 1].offsetTop) first = i;
+  }
+  return first;
+}
+function settle() {
+  if (!handMoved || !spans.length) return;  // scroll of our own smooth follow: nothing to do
+  handMoved = false;
+  handUntil = 0;
+  const i = lineAtMarker(), cur = spans[Math.min(pos, spans.length - 1)];
+  if (cur && spans[i].offsetTop === cur.offsetTop) return;  // still on the reading line
+  control("set", i);
+}
+scroller.addEventListener("scroll", () => { clearTimeout(settleTimer); settleTimer = setTimeout(settle, 180); });
+for (const ev of ["wheel", "touchstart", "touchmove"]) scroller.addEventListener(ev, touchedByHand, { passive: true });
+
+function setStatus(st, paused) {
+  const dot = $("dot");
+  dot.classList.toggle("err", st.startsWith("error"));
+  dot.classList.toggle("on", !paused && st === "listening");
+  $("status").textContent = st.startsWith("error") ? st.replace("error: ", "Błąd: ")
+    : paused ? "pauza (Spacja = słuchaj)" : st === "listening" ? "słucham" : st;
+}
+
+const es = new EventSource("/events");
+es.onmessage = (ev) => {
+  const d = JSON.parse(ev.data);
+  if (d.tokens) { render(d.tokens); currentScript = d.script; pos = -1; paint(d.pos); }
+  else if (d.pos !== pos) paint(d.pos);  // every message: voice, arrows, clicks, list picks
+  if (d.script_info) showScript(d.script_info, d.total);
+  setStatus(d.status, d.paused);
+  keepAwake(!d.paused);
+  $("progress").textContent = `${Math.min(d.pos, d.total)}/${d.total}`;
+  if (d.recording) showRecording(d.recording);
+  showReading(!!d.reading);
+  reading = !!d.reading;
+  const ls = $("listen"); ls.classList.toggle("on", !d.paused); ls.textContent = d.paused ? "▶ Start" : "⏸ Pauza";
+  const sk = $("seek"); sk.max = d.total; if (!seeking) sk.value = Math.min(d.pos, d.total);
+  if (d.camera) showCamera(d.camera);
+  $("heard").textContent = d.heard && d.heard.length ? "słyszę: " + d.heard.join(" ") : "";
+};
+es.onerror = () => { $("status").textContent = "brak połączenia z serwerem (uruchom ponownie aplikację)"; $("dot").className = "dot err"; };
+
+// While listening the screen must not blank (GNOME: after 10 min without keyboard/mouse), also on the Prompter.
+let wakeLock = null, wantAwake = false, wakeBusy = false;  // called on every SSE message: one request at a time
+async function keepAwake(on) {
+  wantAwake = on;
+  if (wakeBusy) return;
+  wakeBusy = true;
+  try {
+    if (on && !wakeLock && "wakeLock" in navigator && document.visibilityState === "visible") {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    } else if (!on && wakeLock) {
+      await wakeLock.release();
+    }
+  } catch (e) {
+    console.warn("wake lock:", e);  // e.g. denied: only blanking protection is lost
+  } finally {
+    wakeBusy = false;
+  }
+  if (wantAwake !== on) keepAwake(wantAwake);  // state changed while waiting
+}
+document.addEventListener("visibilitychange", () => keepAwake(wantAwake));  // the lock drops when hidden
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
+  if (!r.ok) $("status").textContent = "Błąd: " + (await r.text());
+}
+const control = (action, value) => post("/control", { action, value });
+const readAloud = () => post("/read", { action: "toggle", speed: Number(prefs.speed || 1.35) });
+let reading = false, seeking = false;
+$("home").addEventListener("click", async (e) => { e.currentTarget.blur(); if (reading) await post("/read", { action: "stop" }); control("set", 0); });
+$("speed").value = String(prefs.speed || 1.35);
+$("speed").addEventListener("change", async (e) => { prefs.speed = Number(e.target.value); savePrefs(); e.target.blur(); if (reading) { await post("/read", { action: "stop" }); readAloud(); } });
+$("listen").addEventListener("click", (e) => { e.currentTarget.blur(); control("toggle"); });
+$("seek").addEventListener("input", (e) => { seeking = true; control("set", Number(e.target.value)); });
+$("seek").addEventListener("change", async (e) => {
+  e.target.blur(); seeking = false;
+  if (reading) { await post("/read", { action: "stop" }); await control("set", Number(e.target.value)); readAloud(); }
+});
+function showReading(on) { const b = $("read"); b.classList.toggle("on", on); b.textContent = on ? "■ Stop czytania" : "🔊 Czytaj"; }
+$("read").addEventListener("click", (e) => { e.currentTarget.blur(); readAloud(); });
+
+let recBusy = false, lastRec = { recording: false, seconds: 0, available: false };
+function fmt(sec) { const m = Math.floor(sec / 60), s = sec % 60; return `${m}:${String(s).padStart(2, "0")}`; }
+function showRecording(r) {
+  if (recBusy && r.recording !== lastRec.recording) recBusy = false;  // the toggle took effect
+  lastRec = r;
+  const btn = $("rec"), badge = $("recbadge");
+  const saving = !r.recording && r.saving;  // remux + loudness pass after Stop (minutes for long takes)
+  btn.disabled = !r.available || recBusy || saving;
+  btn.classList.toggle("on", r.recording);
+  btn.textContent = !r.available ? "nagrywarka niedostępna" : recBusy ? "…" : r.recording ? `■ Stop ${fmt(r.seconds)}`
+    : saving ? "Zapisuję nagranie…" : "● Nagrywaj";
+  badge.classList.toggle("on", r.recording);
+  badge.textContent = `● REC ${fmt(r.seconds)}`;
+}
+function showCamera(c) {
+  const el = $("cam");
+  el.className = c.camera && c.profile != null ? "on" : c.camera && !c.error && c.nearest != null ? "changed" : "";
+  el.textContent = c.camera === false ? "kamera: brak" : c.error ? "kamera: ?"
+    : c.profile != null ? `kamera: profil ${c.profile}`
+    : c.nearest != null ? `kamera: zmieniony (profil ${c.nearest})` : "kamera: bez profilu";
+  el.title = c.error ? "Nie mogę odczytać ustawień kamery: " + c.error
+    : c.profile == null && c.diff && Object.keys(c.diff).length
+    ? "Różni się od profilu " + c.nearest + ": " + Object.entries(c.diff).map(([k, [now, saved]]) => `${k} ${now} (w profilu ${saved})`).join(", ")
+    : "Aktywny profil kamery (Preset z cameractrls)";
+}
+async function record(action) {
+  if (recBusy) return;
+  if (action === "toggle") { recBusy = true; $("rec").disabled = true; $("rec").textContent = "…"; }
+  await post("/record", { action });
+  setTimeout(() => { if (recBusy) { recBusy = false; showRecording(lastRec); } }, 20000);  // safety net
+}
+$("rec").onclick = () => { $("rec").blur(); record("toggle"); };
+
+// upside-down view (V): the browser would scroll the other way than the fingers move, so flip it here
+scroller.addEventListener("wheel", (e) => {
+  if (!prefs.mirrorV) return;
+  e.preventDefault();
+  scroller.scrollBy({ top: -e.deltaY, behavior: "instant" });
+}, { passive: false });
+const SCROLL_KEYS = { ArrowDown: 0.12, ArrowUp: -0.12, PageDown: 0.8, PageUp: -0.8 };  // share of the screen, like a browser
+
+function showScript(info, total) {
+  scriptName = info.name;
+  const t = info.saved ? new Date(info.saved) : null;
+  const when = t && !isNaN(t) ? t.toLocaleString("pl-PL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  $("script").textContent = `skrypt: ${info.name}${t && !isNaN(t) ? " · " + t.toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" }) : ""}`;
+  $("script").title = `Wczytany skrypt: ${info.name}${when ? ", wczytany " + when : ""}, ${total} słów (klik albo L = wybierz inny, E = podgląd i zmiana)`;
+}
+
+function openEditor() { $("sname").value = scriptName; $("src").value = currentScript; $("editor").classList.add("open"); control("pause"); $("src").focus(); }
+function closeEditor() { $("editor").classList.remove("open"); }
+// text edited but the name left as it was -> mark it, so the bar never shows an old name for new text
+function savedName(name, text) {
+  name = name.trim();
+  if (text === currentScript || name !== scriptName || !name || name.endsWith("(zmieniony)")) return name;
+  return name + " (zmieniony)";
+}
+$("save").onclick = async () => {
+  const text = $("src").value;
+  await post("/script?name=" + encodeURIComponent(savedName($("sname").value, text)), text);
+  closeEditor();
+};
+$("cancel").onclick = closeEditor;
+
+// script list (L / click on "skrypt:"): files in scripts/, newest first; picking one loads it from the start
+let pickItems = [], pickSel = 0;
+const pickerOpen = () => $("picker").classList.contains("open");
+async function openPicker() {
+  control("pause");
+  $("picker").classList.add("open");
+  $("plist").textContent = "wczytuję listę…";
+  let d;
+  try { const r = await fetch("/scripts"); if (!r.ok) throw new Error("HTTP " + r.status); d = await r.json(); }
+  catch (e) { $("plist").textContent = "Nie mogę pobrać listy skryptów: " + e.message; return; }
+  pickItems = d.scripts;
+  pickSel = Math.max(0, pickItems.findIndex((s) => s.name === d.current));
+  $("plist").textContent = pickItems.length ? "" : "Brak skryptów. Wklej tekst przez E albo wrzuć plik .txt do folderu scripts.";
+  pickItems.forEach((s, i) => {
+    const row = document.createElement("div");
+    row.className = "item" + (s.name === d.current ? " cur" : "");
+    const n = document.createElement("span"); n.className = "n"; n.textContent = s.name;
+    const t = new Date(s.modified);
+    const meta = document.createElement("span");
+    meta.textContent = `${s.words} słów · ${isNaN(t) ? "" : t.toLocaleString("pl-PL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" })}`;
+    row.append(n, meta);
+    row.onclick = () => pick(i);
+    $("plist").appendChild(row);
+  });
+  markPick();
+}
+function markPick() {
+  [...$("plist").children].forEach((el, i) => el.classList.toggle("sel", i === pickSel));
+  const el = $("plist").children[pickSel]; if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+}
+let picking = false;
+async function pick(i) {
+  const s = pickItems[i]; if (!s || picking) return;
+  picking = true;
+  try {
+    const r = await fetch("/script/select", { method: "POST", body: JSON.stringify({ file: s.file }) });
+    if (!r.ok) { $("plist").textContent = "Nie wczytano: " + (await r.text()); return; }
+    $("picker").classList.remove("open");
+  } catch (e) {
+    $("plist").textContent = "Nie wczytano (serwer nie odpowiada): " + e.message;
+  } finally {
+    picking = false;
+  }
+}
+$("pclose").onclick = () => $("picker").classList.remove("open");
+$("script").onclick = openPicker;
+
+document.addEventListener("keydown", (e) => {
+  if ($("editor").classList.contains("open")) { if (e.key === "Escape") closeEditor(); return; }
+  if (pickerOpen()) {
+    e.preventDefault();
+    if (e.key === "Escape" || e.key.toLowerCase() === "l") $("picker").classList.remove("open");
+    else if (e.key === "ArrowDown" && pickItems.length) { pickSel = Math.min(pickSel + 1, pickItems.length - 1); markPick(); }
+    else if (e.key === "ArrowUp" && pickItems.length) { pickSel = Math.max(pickSel - 1, 0); markPick(); }
+    else if (e.key === "Enter" && !e.repeat) pick(pickSel);
+    return;
+  }
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.repeat && (k === "r" || k === "p")) { e.preventDefault(); return; }
+  if (" mvfehrplt+=-".includes(k) || e.key.startsWith("Arrow") || e.key === "Home" || e.key in SCROLL_KEYS) e.preventDefault();
+  if (e.key in SCROLL_KEYS) {  // smooth scroll by a step; held key = continuous scrolling (key repeat)
+    touchedByHand();
+    const dy = SCROLL_KEYS[e.key] * stage.clientHeight * (prefs.mirrorV ? -1 : 1);
+    scroller.scrollBy({ top: dy, behavior: e.repeat ? "instant" : "smooth" });
+  }
+  else if (e.key === " ") control("toggle");
+  else if (e.key === "ArrowRight") control("move", 1);
+  else if (e.key === "ArrowLeft") control("move", -1);
+  else if (e.key === "Home") control("set", 0);
+  else if (k === "m") { prefs.mirrorH = !prefs.mirrorH; savePrefs(); applyPrefs(); }
+  else if (k === "v") { prefs.mirrorV = !prefs.mirrorV; savePrefs(); applyPrefs(); }
+  else if (e.key === "+" || e.key === "=") { prefs.font = Math.min(prefs.font + 6, 160); savePrefs(); applyPrefs(); }
+  else if (e.key === "-") { prefs.font = Math.max(prefs.font - 6, 24); savePrefs(); applyPrefs(); }
+  else if (k === "f") { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); }
+  else if (k === "e") openEditor();
+  else if (k === "l") openPicker();
+  else if (k === "r") record("toggle");
+  else if (k === "p") record("preview");
+  else if (k === "t" && !e.repeat) readAloud();
+  else if (k === "h") { prefs.bar = !prefs.bar; savePrefs(); applyPrefs(); }
+});
+text.addEventListener("click", (e) => { const i = e.target.dataset && e.target.dataset.i; if (i !== undefined) control("set", Number(i)); });
+window.addEventListener("resize", () => { lastLineTop = null; scrollToPos(true); });
+applyPrefs();
+</script>
+</body>
+</html>

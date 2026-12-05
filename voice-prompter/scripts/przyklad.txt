@@ -1,0 +1,4 @@
+Zaczynamy. To jest przykładowy skrypt.
+
+[notatka: nie jest czytana]
+Tekst przewija się, gdy go czytasz.

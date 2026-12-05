@@ -1,0 +1,5 @@
+{
+  "extraPaths": ["recorder", "camera", "/home/kamil-jan/.local/share/flatpak/app/hu.irl.cameractrls/current/active/files/bin"],
+  "venvPath": "voice-prompter",
+  "venv": ".venv"
+}
