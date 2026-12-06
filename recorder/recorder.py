@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""2K YouTube-ready recorder for the Razer Kiyo Pro Ultra.
+"""2K YouTube-ready recorder for a USB webcam (written for the Razer Kiyo Pro Ultra).
 
 Usage: recorder.py start | stop | toggle | status [--json] | preview
 
 - Video: 2560x1440 MJPG @30 -> H.264 High (VAAPI, GPU), 16 Mbps, closed GOP 15, 2 B-frames, 4:2:0 tv range.
+  Camera, size, fps and encoder (vaapi | x264) come from studio.conf (../studio_config.py).
 - Audio: microphone picked by camera/pick_mic.py (hand choice in the camera panel, else mic.conf: RODE, then Razer, then system input) -> AAC-LC 384 kbps 48 kHz stereo.
   (YouTube recommended upload settings for 1440p30, checked 2026-10-20.)
 - Records to a crash-safe .mkv; on stop remuxes to .mp4 (+faststart) in ~/Videos/Nagrania, verifies it and
@@ -30,10 +31,11 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
-DEV = "/dev/v4l/by-id/usb-Razer_Inc_Razer_Kiyo_Pro_Ultra-video-index0"
-RENDER_NODE = "/dev/dri/renderD128"
 PREVIEW_URL = "udp://127.0.0.1:23000"
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+import studio_config  # after sys.path.insert: repo root, shared settings
+
 PICK_MIC = HERE.parent / "camera" / "pick_mic.py"  # reads camera/mic.conf; shared with the voice teleprompter
 STATE_DIR = Path.home() / ".local" / "state" / "recorder"
 STATE = STATE_DIR / "recording.json"
@@ -365,21 +367,31 @@ def judder_note(mkv: Path) -> str:
     if share <= DUP_WARN:
         return ""
     return (f" Kamera nie nadążyła: {share:.0%} klatek powtórzonych (za mało światła na twarzy?)."
-            " Przed montażem wygładź: ~/video-pipeline/dejudder.py; na przyszłość doświetl twarz.")
+            " Na przyszłość doświetl twarz.")
 
 
-def ffmpeg_cmd(mkv: Path, mic: str) -> list[str]:
+def video_codec_args(settings: dict[str, str]) -> list[str]:
+    """Encoder options: VAAPI on the GPU, or libx264 on the CPU for machines without VAAPI encoding."""
+    rate = ["-b:v", "16M", "-maxrate", "20M", "-bufsize", "32M", "-g", "15", "-bf", "2", "-flags:v", "+cgop+global_header"]
+    if settings["encoder"] == "x264":
+        return ["-vf", "scale=in_range=full:out_range=tv,format=yuv420p", "-color_range", "tv",
+                "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", *rate]
+    return ["-vaapi_device", settings["render_node"],
+            "-vf", "scale=in_range=full:out_range=tv,format=nv12,hwupload", "-color_range", "tv",
+            "-c:v", "h264_vaapi", "-profile:v", "high", *rate]
+
+
+def ffmpeg_cmd(mkv: Path, mic: str, settings: dict[str, str] | None = None) -> list[str]:
+    settings = settings or studio_config.load()
     return [
         "ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y",
         "-progress", str(progress_file(mkv)), "-stats_period", "5",  # frame / dup_frames counters for the summary
         "-thread_queue_size", "1024", "-f", "v4l2", "-input_format", "mjpeg",
-        "-video_size", "2560x1440", "-framerate", "30", "-i", DEV,
+        "-video_size", settings["video_size"], "-framerate", settings["fps"],
+        "-i", str(studio_config.camera_device(settings)),
         "-thread_queue_size", "1024", "-f", "pulse", "-sample_rate", "48000", "-channels", "2", "-i", mic,
-        "-vaapi_device", RENDER_NODE,
         "-map", "0:v", "-map", "1:a",
-        "-vf", "scale=in_range=full:out_range=tv,format=nv12,hwupload", "-color_range", "tv",
-        "-c:v", "h264_vaapi", "-profile:v", "high", "-b:v", "16M", "-maxrate", "20M", "-bufsize", "32M",
-        "-g", "15", "-bf", "2", "-flags:v", "+cgop+global_header",
+        *video_codec_args(settings),
         "-af", "aresample=async=1000,alimiter=limit=0.95:level=0",
         "-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-flags:a", "+global_header",
         # file output aborts ffmpeg on error (the watcher then notifies); preview output may fail freely
@@ -392,8 +404,13 @@ def start() -> int:
         notify("Już nagrywam", "Nagrywanie trwa. Kliknij Nagrywaj ponownie, żeby zakończyć.")
         return 1
     recover_orphans()
-    if not Path(DEV).exists():
-        notify("Brak kamery", "Razer Kiyo Pro Ultra nie jest podłączona.")
+    settings = studio_config.load()
+    device = studio_config.camera_device(settings)
+    if device is None:
+        notify("Brak kamery", "Nie wybrano kamery: studio_config.py cameras, potem studio_config.py set camera NAZWA.")
+        return 1
+    if not device.exists():
+        notify("Brak kamery", f"Kamera {device.name} nie jest podłączona.")
         return 1
     out = videos_dir()
     free_gb = shutil.disk_usage(out).free / 1e9
@@ -410,7 +427,7 @@ def start() -> int:
     ff_log = STATE_DIR / f"{name}.ffmpeg.log"
     mic = mic_source()
     with ff_log.open("w") as err:
-        proc = subprocess.Popen(ffmpeg_cmd(mkv, mic), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        proc = subprocess.Popen(ffmpeg_cmd(mkv, mic, settings), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=err, start_new_session=True)
     write_state({"pid": proc.pid, "mkv": str(mkv), "started": time.time(), "phase": "starting"})
     for _ in range(100):  # up to 10 s for camera + encoder to produce data
@@ -438,7 +455,7 @@ def start() -> int:
                      start_new_session=True)
     log(f"recording started pid={proc.pid} -> {mkv} mic={mic} (free {free_gb:.0f} GB)")
     minutes_left = int(free_gb / GB_PER_MINUTE)
-    notify("Nagrywam", f"2K 30 fps, mikrofon: {mic_label(mic)} -> {mkv.with_suffix('.mp4').name}"
+    notify("Nagrywam", f"{settings['video_size']} {settings['fps']} fps, mikrofon: {mic_label(mic)} -> {mkv.with_suffix('.mp4').name}"
            + (f" (miejsca na ok. {minutes_left} min)" if minutes_left < 120 else ""))
     return 0
 

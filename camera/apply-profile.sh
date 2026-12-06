@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
-# Apply camera/profile.conf to the Razer Kiyo Pro Ultra. Usage: apply-profile.sh [--save]  (--save also stores it as cameractrls Preset 1)
+# Apply a camera settings profile to the camera chosen in studio.conf.
+# Usage: apply-profile.sh [--save] [PROFILE]   (--save also stores it as cameractrls Preset 1)
+# PROFILE defaults to camera/profile.conf, measured for the author's Razer Kiyo Pro Ultra: other cameras
+# have other controls, so write your own (control names: flatpak run --command=cameractrls.py hu.irl.cameractrls -d DEVICE -l).
 set -euo pipefail
-DEV=/dev/v4l/by-id/usb-Razer_Inc_Razer_Kiyo_Pro_Ultra-video-index0
-PROFILE="$(dirname "$0")/profile.conf"
+DIR="$(cd "$(dirname "$0")" && pwd)"
+SAVE=0
+if [ "${1:-}" = "--save" ]; then SAVE=1; shift; fi
+PROFILE="${1:-$DIR/profile.conf}"
+NAME="$("$DIR/../studio_config.py" get camera)"
+[ -n "$NAME" ] || { echo "no camera chosen: studio_config.py cameras; studio_config.py set camera NAME" >&2; exit 1; }
+case "$NAME" in /*) DEV="$NAME" ;; *) DEV="/dev/v4l/by-id/$NAME" ;; esac
 [ -e "$DEV" ] || { echo "camera not connected: $DEV" >&2; exit 1; }
+[ -r "$PROFILE" ] || { echo "profile not readable: $PROFILE" >&2; exit 1; }
 CTRLS=$(grep -v '^#' "$PROFILE" | tr -d '[:space:]')
 flatpak run --command=cameractrls.py hu.irl.cameractrls -d "$DEV" -c "$CTRLS"
-if [ "${1:-}" = "--save" ]; then
+if [ "$SAVE" = 1 ]; then
   flatpak run --command=cameractrls.py hu.irl.cameractrls -d "$DEV" -c preset=save_1
 fi

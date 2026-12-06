@@ -1,4 +1,4 @@
-"""Bridge to the external 2K recorder (~/laptop-setup/recorder/recorder.py) via its CLI contract.
+"""Bridge to the 2K recorder (recorder/recorder.py at the repo root, see studio.py) via its CLI contract.
 
 Only `status --json`, `toggle` and `preview` are used, so the recorder can change internally.
 """
@@ -11,21 +11,26 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-RECORDER = Path.home() / "laptop-setup" / "recorder" / "recorder.py"
+from . import studio
+
 OFF = {"recording": False, "seconds": 0, "file": None, "available": False}
 log = logging.getLogger("voice_prompter.recording")
 _children: list[subprocess.Popen] = []  # reaped in poll() so they do not linger as zombies
 
 
+def recorder() -> Path:
+    return studio.part("recorder", "recorder.py")
+
+
 def available() -> bool:
-    return RECORDER.exists()
+    return recorder().exists()
 
 
 def status() -> dict:
     if not available():
         return OFF
     try:
-        r = subprocess.run([str(RECORDER), "status", "--json"], capture_output=True, text=True, timeout=5, check=True)
+        r = subprocess.run([str(recorder()), "status", "--json"], capture_output=True, text=True, timeout=5, check=True)
         data = json.loads(r.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         log.warning("recorder status failed: %s", e)
@@ -42,7 +47,7 @@ def run_detached(command: str) -> bool:
     if not available():
         return False
     try:
-        _children.append(subprocess.Popen([str(RECORDER), command], stdin=subprocess.DEVNULL,
+        _children.append(subprocess.Popen([str(recorder()), command], stdin=subprocess.DEVNULL,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                           start_new_session=True))
     except OSError as e:

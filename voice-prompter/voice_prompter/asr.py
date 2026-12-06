@@ -7,11 +7,11 @@ import subprocess
 import time
 from collections import deque
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import IO
 
 from vosk import KaldiRecognizer, Model, SetLogLevel
 
+from . import studio
 from .align import normalize
 
 RATE = 16000
@@ -19,13 +19,11 @@ CHUNK_BYTES = 3200  # 100 ms of audio
 log = logging.getLogger("voice_prompter.asr")
 
 
-PICK_MIC = Path.home() / "laptop-setup" / "camera" / "pick_mic.py"  # reads camera/mic.conf; shared with the 2K recorder
-
-
 def mic_target() -> str | None:
     """Microphone picked by camera/pick_mic.py (panel choice, else mic.conf; same as the recorder); None = default input."""
     try:
-        r = subprocess.run([str(PICK_MIC)], capture_output=True, text=True, timeout=15, check=True)
+        r = subprocess.run([str(studio.part("camera", "pick_mic.py"))],  # shared with the recorder
+                           capture_output=True, text=True, timeout=15, check=True)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() or None

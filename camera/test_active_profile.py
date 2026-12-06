@@ -1,5 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
+import active_profile
 from active_profile import describe, match, parse_controls, parse_presets
 
 LISTING = (
@@ -65,6 +69,32 @@ class ActiveProfileTest(unittest.TestCase):
     def test_no_presets_or_no_camera(self):
         self.assertEqual(match({"brightness": "1"}, {})["nearest"], None)
         self.assertEqual(describe({"camera": False, "profile": None, "nearest": None, "diff": {}}), "brak kamery")
+
+
+class StatusTest(unittest.TestCase):
+    def test_no_camera_chosen_or_unplugged(self):
+        for camera in ("", "usb-Not_Plugged_In-video-index0"):
+            with self.subTest(camera=camera):
+                s = active_profile.status({**active_profile.studio_config.DEFAULTS, "camera": camera})
+                self.assertFalse(s["camera"])
+                self.assertEqual(describe(s), "brak kamery")
+
+    def test_broken_config_is_named(self):
+        with mock.patch.object(active_profile.studio_config, "load", side_effect=ValueError("line 1: bad value")):
+            s = active_profile.status()
+        self.assertIn("bad value", describe(s))
+
+    def test_presets_file_is_named_after_the_chosen_camera(self):
+        cam = Path(tempfile.mkdtemp()) / "usb-Acme-video-index0"
+        cam.touch()
+        presets = Path(tempfile.mkdtemp())
+        (presets / "usb-Acme-video-index0.ini").write_text(INI)
+        run = mock.Mock(return_value=mock.Mock(stdout=LISTING))
+        with mock.patch.object(active_profile, "PRESETS_DIR", presets), mock.patch("subprocess.run", run):
+            s = active_profile.status({**active_profile.studio_config.DEFAULTS, "camera": str(cam)})
+        self.assertTrue(s["camera"])
+        self.assertIsNotNone(s["nearest"])
+        self.assertIn(str(cam), run.call_args.args[0])
 
 
 if __name__ == "__main__":

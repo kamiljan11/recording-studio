@@ -1,6 +1,6 @@
 """recorder.py: the repeated-frame summary after a take (no camera, no ffmpeg run).
 
-Run: cd ~/laptop-setup/recorder && python3 -m unittest test_recorder
+Run: cd recorder && python3 -m unittest test_recorder
 """
 import tempfile
 import unittest
@@ -32,10 +32,46 @@ class RepeatedFramesTest(unittest.TestCase):
 
     def test_progress_goes_to_the_state_dir_not_next_to_the_video(self):
         mkv = Path("/home/x/Videos/Nagrania/2026-10-22_12-51-30.mkv")
-        cmd = recorder.ffmpeg_cmd(mkv, "default")
+        cmd = recorder.ffmpeg_cmd(mkv, "default", {**recorder.studio_config.DEFAULTS, "camera": "usb-X-video-index0"})
         path = Path(cmd[cmd.index("-progress") + 1])
         self.assertEqual(path, recorder.STATE_DIR / "2026-10-22_12-51-30.progress")
         self.assertLess(cmd.index("-progress"), cmd.index("-i"))  # a global option: before the inputs
+
+
+class EncoderSettingsTest(unittest.TestCase):
+    MKV = Path("/tmp/2026-10-22_12-51-30.mkv")
+
+    def cmd(self, **over: str) -> list[str]:
+        settings = {**recorder.studio_config.DEFAULTS, "camera": "usb-Acme_Cam-video-index0", **over}
+        return recorder.ffmpeg_cmd(self.MKV, "default", settings)
+
+    def test_camera_size_and_fps_come_from_the_settings(self):
+        cmd = self.cmd(video_size="1920x1080", fps="25")
+        self.assertEqual(cmd[cmd.index("-i") - 4:cmd.index("-i") + 2],
+                         ["-video_size", "1920x1080", "-framerate", "25", "-i", "/dev/v4l/by-id/usb-Acme_Cam-video-index0"])
+
+    def test_vaapi_uses_the_render_node(self):
+        cmd = self.cmd(render_node="/dev/dri/renderD129")
+        self.assertEqual(cmd[cmd.index("-vaapi_device") + 1], "/dev/dri/renderD129")
+        self.assertEqual(cmd[cmd.index("-c:v") + 1], "h264_vaapi")
+
+    def test_x264_needs_no_gpu(self):
+        cmd = self.cmd(encoder="x264")
+        self.assertNotIn("-vaapi_device", cmd)
+        self.assertEqual(cmd[cmd.index("-c:v") + 1], "libx264")
+        self.assertIn("16M", cmd)  # same bitrate as the GPU path
+
+
+class StartWithoutCameraTest(unittest.TestCase):
+    def test_no_camera_chosen_is_told_not_crashed(self):
+        settings = {**recorder.studio_config.DEFAULTS}
+        with mock.patch.object(recorder, "active", return_value=False), \
+                mock.patch.object(recorder, "recover_orphans"), \
+                mock.patch.object(recorder.studio_config, "load", return_value=settings), \
+                mock.patch.object(recorder, "notify") as notify:
+            self.assertEqual(recorder.start(), 1)
+        self.assertEqual(notify.call_args.args[0], "Brak kamery")
+        self.assertIn("set camera", notify.call_args.args[1])
 
 
 class JudderNoteTest(unittest.TestCase):

@@ -3,6 +3,7 @@
 Imports the panel (GTK + the cameractrls app's modules), but starts nothing: no camera, microphone or window.
 """
 import io
+import os
 import re
 import subprocess
 import sys
@@ -10,7 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import panel
+os.environ["STUDIO_CAMERA"] = "usb-Test_Cam-video-index0"  # panel refuses to start without a chosen camera
+import panel  # after STUDIO_CAMERA is set
 
 PANEL_PREVIEW_TAG, preview_filter = panel.PANEL_PREVIEW_TAG, panel.preview_filter  # recorder.py, via the panel's path
 
@@ -84,7 +86,7 @@ class RestartStepTest(unittest.TestCase):
 
 class MicLabelTest(unittest.TestCase):
     def test_notification_names(self):
-        label = sys.modules["recorder"].mic_label  # imported by the panel from ~/laptop-setup/recorder
+        label = sys.modules["recorder"].mic_label  # imported by the panel from ../recorder
         self.assertEqual(label("alsa_input.usb-R__DE_Wireless_ME_RX_8002EAEA-01.analog-stereo"), "RODE")
         self.assertEqual(label("alsa_input.usb-Foo_Wireless_ME_RX-01.analog-stereo"), "RODE")  # mic.conf's RODE pattern
         self.assertEqual(label("alsa_input.usb-Logitech_Wireless_Headset-00.analog-stereo"),
