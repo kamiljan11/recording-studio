@@ -40,7 +40,8 @@ if [ -f "$VP/models/$MODEL_NAME/am/final.mdl" ]; then
 else
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
-  curl -fL --proto '=https' --tlsv1.2 -o "$tmp/model.zip" "$MODEL_URL"
+  echo "downloading about 50 MB from alphacephei.com"
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp/model.zip" "$MODEL_URL"
   echo "$MODEL_SHA256  $tmp/model.zip" | sha256sum -c - || { echo "model checksum mismatch: not installed" >&2; exit 1; }
   "$VP/.venv/bin/python" -m zipfile -e "$tmp/model.zip" "$VP/models/"
 fi
