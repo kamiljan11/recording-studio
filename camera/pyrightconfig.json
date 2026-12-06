@@ -1,6 +1,6 @@
 {
   "extraPaths": [
-    "/home/kamil-jan/.local/share/flatpak/app/hu.irl.cameractrls/current/active/files/bin",
-    "/home/kamil-jan/laptop-setup/recorder"
+    "..",
+    "../recorder"
   ]
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which cameractrls preset (Preset 1-4) the Razer Kiyo Pro Ultra is set to right now.
+"""Which cameractrls preset (Preset 1-4) the camera chosen in studio.conf is set to right now.
 
 cameractrls cannot highlight the active preset, so this compares the live controls
 (`cameractrls.py -l`) with the saved [preset_N] sections.
@@ -16,10 +16,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-DEVICE_ID = "usb-Razer_Inc_Razer_Kiyo_Pro_Ultra-video-index0"
-DEVICE = Path("/dev/v4l/by-id") / DEVICE_ID
-PRESETS = Path.home() / ".var/app/hu.irl.cameractrls/config/hu.irl.cameractrls" / f"{DEVICE_ID}.ini"
-LIST_CMD = ["flatpak", "run", "--command=cameractrls.py", "hu.irl.cameractrls", "-d", str(DEVICE), "-l"]
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import studio_config  # after sys.path.insert: repo root, shared settings
+
+PRESETS_DIR = Path.home() / ".var/app/hu.irl.cameractrls/config/hu.irl.cameractrls"
 _CONTROL = re.compile(r"^ (\w+) = (.+?)(?:\t|$)")
 
 
@@ -62,12 +62,22 @@ def match(current: dict[str, str], presets: dict[int, dict[str, str]]) -> dict:
     return {"profile": None, "nearest": nearest, "diff": diffs[nearest]}
 
 
-def status() -> dict:
-    if not DEVICE.exists():
-        return {"camera": False, "profile": None, "nearest": None, "diff": {}}
+def list_cmd(device: Path) -> list[str]:
+    return ["flatpak", "run", "--command=cameractrls.py", studio_config.CAMERACTRLS_APP, "-d", str(device), "-l"]
+
+
+def status(settings: dict[str, str] | None = None) -> dict:
     try:
-        r = subprocess.run(LIST_CMD, capture_output=True, text=True, timeout=10, check=True)
-        ini = PRESETS.read_text(encoding="utf-8") if PRESETS.exists() else ""
+        settings = settings or studio_config.load()
+    except (OSError, ValueError) as e:  # broken studio.conf: say so instead of "no camera"
+        return {"camera": False, "profile": None, "nearest": None, "diff": {}, "error": str(e)[:200]}
+    device = studio_config.camera_device(settings)
+    if device is None or not device.exists():
+        return {"camera": False, "profile": None, "nearest": None, "diff": {}}
+    presets_file = PRESETS_DIR / f"{studio_config.camera_id(settings)}.ini"
+    try:
+        r = subprocess.run(list_cmd(device), capture_output=True, text=True, timeout=10, check=True)
+        ini = presets_file.read_text(encoding="utf-8") if presets_file.exists() else ""
         presets = parse_presets(ini)
     except (OSError, subprocess.SubprocessError, configparser.Error, UnicodeDecodeError) as e:
         return {"camera": True, "profile": None, "nearest": None, "diff": {}, "error": str(e)[:200]}
@@ -76,7 +86,7 @@ def status() -> dict:
 
 def describe(s: dict) -> str:
     if not s["camera"]:
-        return "brak kamery"
+        return f"błąd ustawień: {s['error']}" if s.get("error") else "brak kamery"
     if s.get("error"):
         return "nie mogę odczytać ustawień kamery"
     if s["profile"] is not None:

@@ -1,4 +1,4 @@
-"""Bridge to ~/laptop-setup/camera/active_profile.py: which camera preset is active right now.
+"""Bridge to camera/active_profile.py (repo root, see studio.py): which camera preset is active right now.
 
 Only its `--json` CLI contract is used, so the preset format stays the camera module's business.
 """
@@ -9,18 +9,19 @@ import logging
 import subprocess
 import threading
 from collections.abc import Callable
-from pathlib import Path
 
-ACTIVE_PROFILE = Path.home() / "laptop-setup" / "camera" / "active_profile.py"
+from . import studio
+
 UNKNOWN = {"camera": None, "profile": None, "nearest": None, "diff": {}, "error": "nie sprawdzono"}
 log = logging.getLogger("voice_prompter.camera")
 
 
 def status() -> dict:
-    if not ACTIVE_PROFILE.exists():
+    active_profile = studio.part("camera", "active_profile.py")
+    if not active_profile.exists():
         return UNKNOWN
     try:
-        r = subprocess.run([str(ACTIVE_PROFILE), "--json"], capture_output=True, text=True, timeout=15, check=True)
+        r = subprocess.run([str(active_profile), "--json"], capture_output=True, text=True, timeout=15, check=True)
         data = json.loads(r.stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         log.warning("camera profile check failed: %s", e)

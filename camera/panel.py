@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Camera panel: the cameractrls window, limited to the Razer Kiyo Pro Ultra, plus recording.
+"""Camera panel: the cameractrls window, limited to the camera chosen in studio.conf, plus recording.
 
 Runs the cameractrls GTK code from the installed Flathub app (hu.irl.cameractrls) with the
 system Python, because the sandboxed app can neither start the recorder nor be told which
-camera to open (it always opens the first by name: the laptop's ASUS camera). Additions:
-  - only the Razer is listed (the ASUS 1080p and IR cameras caused the 5 fps / black preview mix-ups)
+camera to open (it always opens the first by name, often the laptop's built-in one). Additions:
+  - only the chosen camera is listed (built-in and IR cameras caused 5 fps / black preview mix-ups)
   - the preview button toggles a mirrored preview (while recording: the recorder's preview)
-  - a red "Nagrywaj" button with the elapsed time, driving ~/laptop-setup/recorder/recorder.py
+  - a red "Nagrywaj" button with the elapsed time, driving ../recorder/recorder.py
   - a microphone list (recorder + voice teleprompter): "automatycznie" = mic.conf order, or one chosen by hand
 If the app's internals change after a Flathub update, camera/kamera-ustawienia.sh falls back
 to the plain cameractrls window.
 """
 from __future__ import annotations
 
+import importlib
 import json
 import subprocess
 import sys
@@ -20,14 +21,27 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-DEVICE_ID = "usb-Razer_Inc_Razer_Kiyo_Pro_Ultra-video-index0"
-DEVICE = f"/dev/v4l/by-id/{DEVICE_ID}"
-APP_BIN = Path.home() / ".local/share/flatpak/app/hu.irl.cameractrls/current/active/files/bin"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import studio_config  # after sys.path.insert: repo root, shared settings
+
+try:
+    SETTINGS = studio_config.load()
+except (OSError, ValueError) as e:
+    sys.exit(f"studio.conf: {e} (fix it with studio_config.py set, or edit {studio_config.config_path()})")
+DEVICE_ID = studio_config.camera_id(SETTINGS)
+if not DEVICE_ID:
+    sys.exit("No camera chosen. List them: studio_config.py cameras; then: studio_config.py set camera NAME")
+DEVICE = str(studio_config.camera_device(SETTINGS))
+SIZE, FPS = SETTINGS["video_size"], SETTINGS["fps"]
+APP_BIN = studio_config.cameractrls_bin()
+if APP_BIN is None:
+    sys.exit("cameractrls not found: flatpak install --user flathub hu.irl.cameractrls")
 RECORDER = Path(__file__).resolve().parent.parent / "recorder" / "recorder.py"
 
 sys.path.insert(0, str(APP_BIN))  # the app looks up cameraview.py and its icons via sys.path[0]
-import cameractrls  # after sys.path.insert: lives in APP_BIN
-import cameractrlsgtk
+# loaded by name: APP_BIN is found at run time (user or system Flatpak), so no static path can point at it
+cameractrls = importlib.import_module("cameractrls")
+cameractrlsgtk = importlib.import_module("cameractrlsgtk")
 
 sys.path.insert(0, str(RECORDER.parent))
 from recorder import (  # same guides and microphone bar as the recording preview
@@ -43,14 +57,14 @@ import pick_mic  # shared microphone choice (camera/pick_mic.py)
 Gtk = cameractrlsgtk.Gtk  # the exact Gtk 3 / GLib the app pinned with gi.require_version
 GLib = cameractrlsgtk.GLib
 
-cameractrls.v4ldirs.clear()  # the GUI imported this same dict: list only the Razer
+cameractrls.v4ldirs.clear()  # the GUI imported this same dict: list only the chosen camera
 cameractrls.v4ldirs["/dev/v4l/by-id/"] = DEVICE_ID
 
 PREVIEW_TITLE = "Podgląd kamery"  # recorder.py start() closes it by this title to free the camera
 # mirrored settings preview with straightness guides; ffplay instead of cameraview, which cannot draw them
 PREVIEW_CMD = ["ffplay", "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay",
                "-framedrop", "-an", "-window_title", PREVIEW_TITLE,
-               "-f", "v4l2", "-input_format", "mjpeg", "-video_size", "2560x1440", "-framerate", "30",
+               "-f", "v4l2", "-input_format", "mjpeg", "-video_size", SIZE, "-framerate", FPS,
                "-i", DEVICE, "-vf", f"hflip,scale=1280:-2,{GUIDES}"]
 PREVIEW_MATCH = f"^ffplay .*-window_title {PREVIEW_TITLE}"  # anchored: never a shell mentioning it
 FEED_MATCH = f"^ffmpeg .*comment={PANEL_PREVIEW_TAG}"  # the preview's ffmpeg (recorder.py start() kills it by the same tag)
@@ -62,8 +76,8 @@ PLAY_CMD = ["ffplay", "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer
 
 def feed_cmd(mic: str) -> list[str]:
     return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-fflags", "nobuffer", "-flags", "low_delay",
-            "-thread_queue_size", "64", "-f", "v4l2", "-input_format", "mjpeg", "-video_size", "2560x1440",
-            "-framerate", "30", "-i", DEVICE,
+            "-thread_queue_size", "64", "-f", "v4l2", "-input_format", "mjpeg", "-video_size", SIZE,
+            "-framerate", FPS, "-i", DEVICE,
             "-thread_queue_size", "64", "-f", "pulse", "-sample_rate", "48000", "-channels", "2", "-i", mic,
             "-filter_complex", preview_filter(meter_font(), video="0:v", audio="1:a"), "-map", "[out]",
             "-metadata", f"comment={PANEL_PREVIEW_TAG}", "-c:v", "rawvideo", "-pix_fmt", "yuv420p", "-f", "nut", "-"]
@@ -327,7 +341,7 @@ class PanelApp(cameractrlsgtk.CameraCtrlsApp):
         if self.window:
             self.window.present()
             return
-        self.window = PanelWindow(application=self, title="Kamera Razer — ustawienia i nagrywanie")
+        self.window = PanelWindow(application=self, title="Kamera — ustawienia i nagrywanie")
         self.window.present()
         GLib.idle_add(self.show_preview_on_start)
 

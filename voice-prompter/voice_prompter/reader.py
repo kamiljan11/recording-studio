@@ -4,6 +4,9 @@ Chunks = one sentence or line (max MAX_WORDS) from the current position. Each ch
 timings (WordBoundary), played with ffplay, and the position follows the timings. The next chunk is
 synthesized while the current one plays, so there is no gap. Needs network (Microsoft voices); on error the
 status bar says so and reading stops. Listening (microphone) is paused while reading.
+
+Privacy: edge-tts sends the text being read to Microsoft's online speech service. Off by default; the server
+creates a Reader only when studio.conf says `read_aloud = edge` (install.sh --with-read-aloud sets it).
 """
 from __future__ import annotations
 
@@ -21,6 +24,13 @@ MAX_WORDS = 70          # one line of the script, split only when longer (fewer 
 MIN_WORDS = 30          # a sentence end splits only after this many words
 TAIL = 0.12             # seconds kept after the last word; the rest of the clip (silence) is cut
 SENT_END = (".", "?", "!", "…", ":")
+DISABLED = ("czytanie głosem jest wyłączone: wysyła tekst do Microsoftu (edge-tts). "
+            "Włączenie: ./install.sh --with-read-aloud")
+
+
+def enabled(setting: str) -> bool:
+    """studio.conf read_aloud value -> whether the online voice may be used."""
+    return setting == "edge"
 
 
 def rate_str(speed: float) -> str:

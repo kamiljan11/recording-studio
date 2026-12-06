@@ -1,0 +1,2 @@
+# Optional: computer voice for "Czytaj" (T). Sends the script text to Microsoft; see README.
+edge-tts==7.3.1

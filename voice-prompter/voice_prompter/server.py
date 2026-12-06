@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import asr, camera, library, reader, recording, store
+from . import asr, camera, library, reader, recording, store, studio
 from .align import Token, advance, tokenize
 
 ROOT = Path(__file__).resolve().parent
@@ -193,8 +193,11 @@ def make_handler(state: Prompter, port: int, scripts: Path = library.DIR) -> typ
                 if url.path == "/read":  # computer voice reads from the current position (button / T)
                     data = json.loads(body or "{}")
                     action = data.get("action", "toggle") if isinstance(data, dict) else None
-                    if action not in ("toggle", "stop") or state.reader is None:
+                    if action not in ("toggle", "stop"):
                         raise ValueError(f"unknown read action {action!r}")
+                    if state.reader is None:  # off unless studio.conf says read_aloud = edge (privacy, see reader.py)
+                        self._json(HTTPStatus.CONFLICT, {"error": reader.DISABLED})
+                        return
                     speed = data.get("speed")
                     speed = float(speed) if isinstance(speed, (int, float, str)) and str(speed).replace('.', '', 1).isdigit() else None
                     state.reader.toggle(speed) if action == "toggle" else state.reader.stop()
@@ -295,7 +298,8 @@ def main() -> None:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     state = Prompter(store.load())
-    state.reader = reader.Reader(state)
+    state.reader = reader.Reader(state) if reader.enabled(studio.setting("read_aloud", "off")) else None
+    log.info("read aloud (edge-tts, online): %s", "on" if state.reader else "off")
     threading.Thread(target=speech_loop, args=(state, args.model, args.audio_file), daemon=True).start()
     threading.Thread(target=recording.poll, args=(state.set_recording,), daemon=True).start()
     def recording_now() -> bool:
