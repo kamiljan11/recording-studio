@@ -145,7 +145,20 @@ def make_handler(state: Prompter, port: int, scripts: Path = library.DIR) -> typ
         def _json(self, code: int, data: dict) -> None:
             self._send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
+        def _host_allowed(self) -> bool:
+            """Only requests addressed to this server by its loopback name: blocks DNS rebinding, where a web page
+            makes its own domain resolve to 127.0.0.1 and reads the script through the browser (Host = its domain)."""
+            bound = self.connection.getsockname()[1]  # the port this request arrived on
+            host = self.headers.get("Host")
+            if host in (f"127.0.0.1:{bound}", f"localhost:{bound}"):
+                return True
+            log.warning("rejected %s %s for Host %r", self.command, self.path, host)
+            self._json(HTTPStatus.MISDIRECTED_REQUEST, {"error": "host not allowed"})
+            return False
+
         def do_GET(self) -> None:
+            if not self._host_allowed():
+                return
             if self.path == "/":
                 self._send(200, (ROOT / "ui" / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif self.path == "/state":
@@ -178,6 +191,8 @@ def make_handler(state: Prompter, port: int, scripts: Path = library.DIR) -> typ
                 state.unsubscribe(q)
 
         def do_POST(self) -> None:
+            if not self._host_allowed():
+                return
             origin = self.headers.get("Origin")
             if origin and origin not in allowed_origins:
                 log.warning("rejected POST %s from origin %s", self.path, origin)
