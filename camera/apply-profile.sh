@@ -13,6 +13,10 @@ NAME="$("$DIR/../studio_config.py" get camera)"
 case "$NAME" in /*) DEV="$NAME" ;; *) DEV="/dev/v4l/by-id/$NAME" ;; esac
 [ -e "$DEV" ] || { echo "camera not connected: $DEV" >&2; exit 1; }
 [ -r "$PROFILE" ] || { echo "profile not readable: $PROFILE" >&2; exit 1; }
+if [ "$#" -eq 0 ] && [[ "$NAME" != *Razer_Kiyo_Pro_Ultra* ]]; then
+  echo "camera/profile.conf is measured for the Razer Kiyo Pro Ultra; pass your own profile file for $NAME" >&2
+  exit 1
+fi
 CTRLS=$(grep -v '^#' "$PROFILE" | tr -d '[:space:]')
 flatpak run --command=cameractrls.py hu.irl.cameractrls -d "$DEV" -c "$CTRLS"
 if [ "$SAVE" = 1 ]; then

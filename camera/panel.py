@@ -24,7 +24,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import studio_config  # after sys.path.insert: repo root, shared settings
 
-SETTINGS = studio_config.load()
+try:
+    SETTINGS = studio_config.load()
+except (OSError, ValueError) as e:
+    sys.exit(f"studio.conf: {e} (fix it with studio_config.py set, or edit {studio_config.config_path()})")
 DEVICE_ID = studio_config.camera_id(SETTINGS)
 if not DEVICE_ID:
     sys.exit("No camera chosen. List them: studio_config.py cameras; then: studio_config.py set camera NAME")

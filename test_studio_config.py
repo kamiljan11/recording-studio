@@ -37,7 +37,8 @@ class LookupTest(unittest.TestCase):
     def test_typos_and_bad_values_are_errors_not_defaults(self):
         for text, needle in [("fsp = 30", "unknown setting"), ("fps = fast", "bad value"),
                              ("read_aloud = yes", "bad value"), ("camera", "expected key = value"),
-                             ("camera = ../../etc/passwd", "bad value"), ("encoder = nvenc", "bad value")]:
+                             ("camera = ../../etc/passwd", "bad value"), ("camera = ..", "bad value"),
+                             ("camera = /dev/../etc/passwd", "bad value"), ("encoder = nvenc", "bad value")]:
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, needle):
                 sc.parse(text)
         with self.assertRaisesRegex(ValueError, "bad value"):

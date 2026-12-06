@@ -41,7 +41,7 @@ else
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   echo "downloading about 50 MB from alphacephei.com"
-  curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp/model.zip" "$MODEL_URL"
+  curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 20 --max-time 900 --retry 3 -o "$tmp/model.zip" "$MODEL_URL"
   echo "$MODEL_SHA256  $tmp/model.zip" | sha256sum -c - || { echo "model checksum mismatch: not installed" >&2; exit 1; }
   "$VP/.venv/bin/python" -m zipfile -e "$tmp/model.zip" "$VP/models/"
 fi

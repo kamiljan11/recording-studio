@@ -51,7 +51,7 @@ def config_path(env: Mapping[str, str] | None = None) -> Path:
 def check(key: str, value: str) -> None:
     if key not in DEFAULTS:
         raise ValueError(f"unknown setting {key!r} (known: {', '.join(DEFAULTS)})")
-    if not _VALID[key].fullmatch(value):
+    if not _VALID[key].fullmatch(value) or ".." in value.split("/"):
         raise ValueError(f"bad value for {key}: {value!r}")
 
 

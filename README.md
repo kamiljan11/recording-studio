@@ -87,6 +87,9 @@ The microphone order is in `camera/mic.conf` (the author's microphones); with no
 default input is used, and the camera panel's microphone list overrides it. `camera/profile.conf` is the author's
 measured profile for the Razer Kiyo Pro Ultra: for another camera save your own settings as a preset in the camera
 panel instead of applying it.
+Words used here: a **preset** is a set of camera settings saved inside cameractrls (Preset 1-4, shown in the
+teleprompter as "profil N"); a **profile file** (`profile.conf`) is the same kind of settings written as text.
+Design decisions: [docs/adr/](docs/adr/).
 
 ## Privacy and cost
 

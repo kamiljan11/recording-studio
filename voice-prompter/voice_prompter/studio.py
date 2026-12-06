@@ -35,11 +35,11 @@ def _config_module() -> ModuleType | None:
 
 def setting(key: str, default: str) -> str:
     """One shared setting; `default` when studio_config.py is missing or studio.conf is broken (logged)."""
-    module = _config_module()
-    if module is None:
-        return default
     try:
+        module = _config_module()
+        if module is None:
+            return default
         return module.load()[key]
-    except (OSError, ValueError, KeyError) as e:
+    except (OSError, ValueError, KeyError, SyntaxError, ImportError) as e:
         log.warning("studio.conf unreadable, using %s=%s: %s", key, default, e)
         return default
